@@ -439,7 +439,7 @@ tbody tr:hover td { background: var(--surface-2); }
           </div>
           <div class="card c12" id="srcCard" hidden>
             <div class="card-h"><h2>Income by source</h2><span class="sub" id="srcSub"></span><span class="right" id="srcSync"></span></div>
-            <div class="tbl-wrap"><table><thead><tr><th>Source</th><th class="r">PC time</th><th class="r">Food &amp; drinks</th><th class="r">Member top-ups</th><th class="r">Other</th><th class="r">Total income</th><th>Share</th></tr></thead><tbody id="srcTable"></tbody></table></div>
+            <div class="tbl-wrap"><table><thead><tr><th>Source</th><th class="r">PC time</th><th class="r">Food &amp; drinks</th><th class="r">Member top-ups</th><th class="r">Unli pass</th><th class="r">Other</th><th class="r">Total income</th><th>Share</th></tr></thead><tbody id="srcTable"></tbody></table></div>
           </div>
           <div class="card c4">
             <div class="card-h"><h2>PCs right now</h2><span class="right" id="occAt"></span></div>
@@ -610,11 +610,12 @@ tbody tr:hover td { background: var(--surface-2); }
   const CFG = window.PANCAFE_CONFIG || {};
   const TZ = CFG.utcOffset || "+08:00";               // the cafe's local time (Philippines)
   const CUR = CFG.currency || "₱";
-  const KIND = { 1: "PC time", 2: "Food & drinks", 3: "Manual entry", 4: "Member top-up", 6: "Refund", 8: "Ticket sale", pos: "POS sale", posret: "POS refund", posexp: "POS expense", nh_time: "PC time (Net Hub)", nh_topup: "Member top-up (Net Hub)" };
+  const KIND = { 1: "PC time", 2: "Food & drinks", 3: "Manual entry", 4: "Member top-up", 6: "Refund", 8: "Ticket sale", pos: "POS sale", posret: "POS refund", posexp: "POS expense", nh_time: "PC time (Net Hub)", nh_topup: "Member top-up (Net Hub)", nh_unli: "Unli pass (Net Hub)" };
   const CATS = [ // income categories, fixed color order
     { key: "pc", label: "PC time", v: "--s1", kinds: [1, "nh_time"] },
     { key: "food", label: "Food & drinks", v: "--s2", kinds: [2, "pos", "posret"] },  // POS sales replace PanCafe's own food sales once the POS is connected
     { key: "topup", label: "Member top-ups", v: "--s3", kinds: [4, "nh_topup"] },
+    { key: "unli", label: "Unli pass", v: "--s5", kinds: ["nh_unli"] },   // Net Hub unlimited passes, kept apart from PC time
     { key: "ticket", label: "Tickets", v: "--s4", kinds: [8] },
     { key: "other", label: "Other", v: "--s-other", kinds: null },
   ];
@@ -636,7 +637,7 @@ tbody tr:hover td { background: var(--surface-2); }
   const hhmm = (d) => { const l = local(d); return String(l.getUTCHours()).padStart(2, "0") + ":" + String(l.getUTCMinutes()).padStart(2, "0"); };
   const dayKey = (d) => biz(d).toISOString().slice(0, 10);
   const fmtDay = (k, o = { month: "short", day: "numeric" }) => new Date(k + "T00:00:00Z").toLocaleDateString("en-PH", { ...o, timeZone: "UTC" });
-  const catOf = (row) => row.is_expense ? "expense" : (CATS.find((c) => c.kinds && c.kinds.includes(row.kind)) || CATS[4]).key;
+  const catOf = (row) => row.is_expense ? "expense" : (CATS.find((c) => c.kinds && c.kinds.includes(row.kind)) || CATS.find((c) => c.key === "other")).key;
   // Where a row comes from: PanCafe (its cash ledger), the shop POS, or Net Hub (NetCafe Hub, PC time and top-ups only).
   const SOURCES = [{ key: "pancafe", label: "PanCafe" }, { key: "pos", label: "POS" }, { key: "nethub", label: "Net Hub" }];
   const srcOf = (r) => String(r.kind).startsWith("nh_") ? "nethub" : String(r.kind).startsWith("pos") ? "pos" : "pancafe";
@@ -714,7 +715,7 @@ tbody tr:hover td { background: var(--surface-2); }
     catch (err) { dsReady = false; dsSet = DS_DEFAULT; } // table not set up yet: count PanCafe
     if (dsSet.locked) dsDraft = null;
   }
-  const isPcTop = (r) => !r.is_expense && [1, 4, "nh_time", "nh_topup"].includes(r.kind);
+  const isPcTop = (r) => !r.is_expense && [1, 4, "nh_time", "nh_topup", "nh_unli"].includes(r.kind);
   function counted(r) {
     if (!isPcTop(r)) return true;
     const nh = String(r.kind).startsWith("nh_");
@@ -829,7 +830,9 @@ tbody tr:hover td { background: var(--surface-2); }
     const pc = pcName(t.station), at = new Date(t.at).getTime();
     return nhFree.some((x) => x.pc === pc && at >= x.a && at <= x.b);
   };
-  const nhRow = (t) => ({ id: "n" + t.id, at: t.at, kind: t.type === "topup" ? "nh_topup" : "nh_time", is_expense: false, amount: t.amount,
+  // Net Hub books an unlimited pass as PC time with the note "Unlimited pass until ..."; it gets its own card.
+  const isUnli = (t) => t.type === "time" && /^unlimited pass\b/i.test(t.note || "");
+  const nhRow = (t) => ({ id: "n" + t.id, at: t.at, kind: t.type === "topup" ? "nh_topup" : isUnli(t) ? "nh_unli" : "nh_time", is_expense: false, amount: t.amount,
     admin_name: t.staff || "", note: [t.station, t.note, t.method && t.method !== "cash" ? t.method : ""].filter(Boolean).join(" · "), nh: t, free: endedFree(t) });
   async function loadNetHub(a, b) {
     try {
@@ -940,6 +943,7 @@ tbody tr:hover td { background: var(--surface-2); }
       { lbl: "PC time", dot: "--s1", val: money(o.pc), split: split("pc"), d: delta(o.pc, po.pc, p.prevLabel), spark: sp(isCat("pc")), color: css("--s1") },
       { lbl: "Food & drinks", dot: "--s2", val: money(o.food), d: delta(o.food, po.food, p.prevLabel), spark: sp(isCat("food")), color: css("--s2") },
       { lbl: "Member top-ups", dot: "--s3", val: money(o.topup), split: split("topup"), d: delta(o.topup, po.topup, p.prevLabel), spark: sp(isCat("topup")), color: css("--s3") },
+      ...(nhReady ? [{ lbl: "Unli pass", dot: "--s5", val: money(o.unli), d: delta(o.unli, po.unli, p.prevLabel), spark: sp(isCat("unli")), color: css("--s5") }] : []),
       { lbl: nhReady && nhFrom() == null ? "PanCafe sessions closed" : "Sessions closed", val: sessions.length.toLocaleString(), d: `<span class="delta flat"><small>${money(o.expense)} expenses · ${money(o.ticket + o.other)} other</small></span>`, spark: buckets(sessions, "end_at", () => 1), color: css("--ink-3") },
     ];
     $("kpis").style.setProperty("--kpi-n", cards.length);
@@ -983,9 +987,9 @@ tbody tr:hover td { background: var(--surface-2); }
     const age = nhStatus?.last_seen ? (nowMs() - new Date(nhStatus.last_seen).getTime()) / 60000 : null;
     $("srcSync").textContent = age == null ? "Net Hub: not synced yet" : age < 3 ? "Net Hub synced just now" : `Net Hub last synced ${age < 120 ? Math.round(age) + " min" : Math.round(age / 60) + " h"} ago`;
     const cell = (v) => `<td class="r num">${v ? money(v) : '<span class="muted">–</span>'}</td>`;
-    $("srcTable").innerHTML = list.map(([x, o]) => `<tr><td><span class="tag src ${x.key}">${x.label}</span></td>${cell(o.pc)}${cell(o.food)}${cell(o.topup)}${cell(o.ticket + o.other)}
+    $("srcTable").innerHTML = list.map(([x, o]) => `<tr><td><span class="tag src ${x.key}">${x.label}</span></td>${cell(o.pc)}${cell(o.food)}${cell(o.topup)}${cell(o.unli)}${cell(o.ticket + o.other)}
       <td class="r num"><b>${money(o.income)}</b></td><td><div class="share"><div class="b"><i style="width:${o.income / inc * 100}%;background:var(--accent)"></i></div><span class="muted">${(o.income / inc * 100).toFixed(0)}%</span></div></td></tr>`).join("")
-      + `<tr><td><b>All sources</b></td>${cell(tot.pc)}${cell(tot.food)}${cell(tot.topup)}${cell(tot.ticket + tot.other)}<td class="r num"><b>${money(tot.income)}</b></td><td></td></tr>`;
+      + `<tr><td><b>All sources</b></td>${cell(tot.pc)}${cell(tot.food)}${cell(tot.topup)}${cell(tot.unli)}${cell(tot.ticket + tot.other)}<td class="r num"><b>${money(tot.income)}</b></td><td></td></tr>`;
   }
 
   const STATUS = { 3: "Open time", 4: "Prepaid" };
@@ -1225,7 +1229,7 @@ tbody tr:hover td { background: var(--surface-2); }
     chart("staffChart", { type: "bar", data: { labels: rows.map((x) => x[0]), datasets: CATS.map((c) => barDS(c.label, rows.map((x) => x[1][c.key]), css(c.v), { borderWidth: 0, borderSkipped: "start", maxBarThickness: 28 })) },
       options: baseOpts({ indexAxis: "y", scales: { x: { ...baseOpts().scales.y }, y: { ...baseOpts().scales.x, ticks: { ...baseOpts().scales.x.ticks, font: { family: "IBM Plex Sans", size: 12 } } } } }) });
     $("staffTable").innerHTML = rows.map(([n, o]) => `<tr><td><b>${esc(n)}</b></td><td class="r num">${money(o.pc)}</td><td class="r num">${money(o.food)}</td><td class="r num">${money(o.topup)}</td>
-      <td class="r num">${money(o.ticket + o.other)}</td><td class="r num">${money(o.expense)}</td><td class="r num"><b>${money(o.net)}</b></td></tr>`).join("")
+      <td class="r num">${money(o.unli + o.ticket + o.other)}</td><td class="r num">${money(o.expense)}</td><td class="r num"><b>${money(o.net)}</b></td></tr>`).join("")
       || '<tr><td colspan="7" class="empty">No activity in this period.</td></tr>';
     const sh = {}; for (const r of cash) { const k = dayKey(r.at) + "|" + (r.admin_name || "—"); const o = (sh[k] ||= { a: r.at, b: r.at, rows: [] }); if (r.at < o.a) o.a = r.at; if (r.at > o.b) o.b = r.at; o.rows.push(r); }
     $("shiftTable").innerHTML = Object.entries(sh).sort((a, b) => (b[1].b > a[1].b ? 1 : -1)).map(([k, o]) => { const [d, n] = k.split("|");
