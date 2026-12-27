@@ -281,6 +281,8 @@ tbody tr:hover td { background: var(--surface-2); }
 .askbox .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .askbox button { padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
 .askbox button[type=submit] { border-color: var(--ink); }
+.askbox label + label { margin-top: 10px; }
+.askbox .err { color: var(--bad, #d64545); margin: 10px 0 0; }
 .new td { animation: flash 2.5s ease-out; }
 @keyframes flash { from { background: var(--accent-soft); } to { background: transparent; } }
 @media (prefers-reduced-motion: reduce) { .new td, .pill.good i { animation: none; } }
@@ -390,6 +392,7 @@ tbody tr:hover td { background: var(--surface-2); }
       <div class="who" id="who"></div>
       <button type="button" id="installBtn" class="theme-btn" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 3v9M6 8.5 10 12.5 14 8.5M4 15.5h12"/></svg>Install app</button>
       <button type="button" id="themeBtn" class="theme-btn" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 2.5a7.5 7.5 0 1 0 0 15c1.2 0 1.6-.9 1.2-1.8-.5-1-.1-2.2 1.2-2.2h1.6a3.5 3.5 0 0 0 3.5-3.5c0-4.1-3.4-7.5-7.5-7.5Z"/><circle cx="6.5" cy="9" r="1"/><circle cx="9" cy="6" r="1"/><circle cx="13" cy="6.5" r="1"/></svg>Theme</button>
+      <button type="button" id="pwBtn" class="theme-btn"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="4" y="9" width="12" height="8.5" rx="1.5"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9"/></svg>Change password</button>
       <button type="button" id="signoutBtn">Sign out</button>
     </div>
   </aside>
@@ -1384,6 +1387,7 @@ tbody tr:hover td { background: var(--surface-2); }
   async function start(session) {
     $("login").hidden = true; $("app").hidden = false;
     $("who").textContent = session?.user?.email || (demo ? "Preview" : "");
+    $("pwBtn").hidden = demo;
     try { const v = localStorage.getItem("pcl-view"); if (v && TITLES[v]) view = v; } catch (e) {}
     document.querySelectorAll("#nav button").forEach((b) => b.dataset.v === view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current"));
     await refresh(true);
@@ -1499,6 +1503,40 @@ tbody tr:hover td { background: var(--surface-2); }
     if (error) msg(error.message === "Invalid login credentials" ? "That email and password don't match. Check both and try again." : error.message, true);
   });
   $("signoutBtn").addEventListener("click", () => sb.auth.signOut());
+
+  // Change password: the signed-in user types the current password (checked by signing in again) and a new one.
+  $("pwBtn").addEventListener("click", () => {
+    if (demo || !sb) return;
+    const w = document.createElement("div");
+    w.className = "askbox";
+    w.innerHTML = `<form role="dialog" aria-modal="true" aria-labelledby="pwTitle"><h3 id="pwTitle">Change password</h3><p>For ${esc($("who").textContent)}. You stay signed in here.</p>
+      <label>Current password<input type="password" name="cur" autocomplete="current-password" required></label>
+      <label>New password<input type="password" name="pw1" autocomplete="new-password" minlength="8" required></label>
+      <label>New password again<input type="password" name="pw2" autocomplete="new-password" minlength="8" required></label>
+      <p class="err" hidden></p><div class="btns"><button type="button" data-no>Cancel</button><button type="submit">Change password</button></div></form>`;
+    const f = w.querySelector("form"), err = w.querySelector(".err"), ok = w.querySelector("[type=submit]");
+    const say = (t) => { err.textContent = t; err.hidden = !t; };
+    const close = () => w.remove();
+    w.querySelector("[data-no]").onclick = close;
+    w.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+    f.onsubmit = async (e) => {
+      e.preventDefault(); say("");
+      const cur = f.cur.value, pw = f.pw1.value;
+      if (pw.length < 8) return say("Use at least 8 characters.");
+      if (pw !== f.pw2.value) return say("The two new passwords don't match.");
+      if (pw === cur) return say("The new password is the same as the current one.");
+      ok.disabled = true; ok.textContent = "Changing…";
+      const email = $("who").textContent.trim();
+      const check = await sb.auth.signInWithPassword({ email, password: cur });
+      if (check.error) { ok.disabled = false; ok.textContent = "Change password"; return say("The current password is wrong."); }
+      const { error } = await sb.auth.updateUser({ password: pw });
+      if (error) { ok.disabled = false; ok.textContent = "Change password"; return say(error.message); }
+      close();
+      askBox({ title: "Password changed", text: "Use the new password next time you sign in, on this and your other devices.", ok: "OK", cancel: false });
+    };
+    document.body.append(w);
+    f.cur.focus();
+  });
   let started = false;
   sb.auth.onAuthStateChange((_ev, session) => {
     if (session && !started) { started = true; start(session); }
